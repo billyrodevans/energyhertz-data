@@ -25,11 +25,21 @@ FUEL_CODES = {
     "WDS": "biomass", "WDL": "biomass", "BLQ": "biomass", "LFG": "biomass", "OBG": "biomass",
     "AB": "biomass", "OBS": "biomass", "OBL": "biomass", "SLW": "biomass", "MSB": "biomass",
     "MSN": "waste", "MSW": "waste", "TDF": "waste",
-    "MWH": "storage",  # net: charging is negative
+    "MWH": "storage",  # batteries, net: charging is negative (pumped hydro "WAT"/PS: see category())
     "WH": "other", "PUR": "other", "OTH": "other", "H2": "other",
 }
 CATEGORIES = ["solar", "wind", "hydro", "geothermal", "biomass", "nuclear", "gas", "coal", "oil", "waste", "other", "storage"]
 RENEWABLE = {"solar", "wind", "hydro", "geothermal", "biomass"}
+
+
+def category(fuel: str, prime_mover: str) -> str | None:
+    """Our category for one EIA-923 row. Pumped-storage hydro (prime mover "PS") reports fuel "WAT"
+    but is storage: its net generation is negative (pumping uses more than it returns), so counting
+    it as hydro would subtract pumping losses from conventional hydro and from the renewable share.
+    Matches EIA-930, which reports "Hydropower Excluding Pumped Storage" separately."""
+    if prime_mover == "PS":
+        return "storage"
+    return FUEL_CODES.get(fuel)
 
 
 def load(zip_path: Path, year: int, split_ca: set | None = None) -> tuple[dict, list[str]]:
@@ -51,6 +61,7 @@ def load(zip_path: Path, year: int, split_ca: set | None = None) -> tuple[dict, 
     fuel = header.index("Reported Fuel Type Code")
     ng = header.index("Net Generation (Megawatthours)")
     st = header.index("Plant State")
+    pm = header.index("Reported Prime Mover")
     out = defaultdict(lambda: defaultdict(float))
     unknown = defaultdict(float)
     for r in rows:
@@ -59,7 +70,7 @@ def load(zip_path: Path, year: int, split_ca: set | None = None) -> tuple[dict, 
         v = r[ng] if isinstance(r[ng], (int, float)) else None
         if v is None:
             continue
-        cat = FUEL_CODES.get(r[fuel])
+        cat = category(r[fuel], r[pm])
         if cat is None:
             unknown[r[fuel]] += v
             cat = "other"

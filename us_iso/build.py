@@ -62,7 +62,9 @@ NOTES = {
     "renewable": "Renewable = solar, wind, hydro (all sizes), geothermal and biomass, following EIA. "
                  "California's RPS does not count large hydro as renewable, so California utility labels show lower shares.",
     "retail_price": "Average retail price = total retail revenue / retail sales, all customer classes (EIA-861). "
-                    "Includes the small utilities that file EIA's short form (EIA-861S).",
+                    "Totals include EIA's state adjustments (small utilities on EIA's short form, and electricity sold by "
+                    "third-party rooftop-solar companies). Those solar companies are not listed as utilities: their "
+                    "customers are also customers of the local utility.",
 }
 
 
@@ -80,19 +82,22 @@ def main(argv=None) -> int:
     warn, info = [], []
 
     # ---- Customers and retail prices (EIA-861) ----
-    # Long form + short form (EIA-861S, small utilities), with documented BA corrections and the
-    # California parts of neighboring BAs keyed "<BA>-CA" (see groups.py).
+    # Totals: every row of Sales_Ult_Cust, including EIA's "Adjustment" rows. Those already contain the
+    # short-form utilities (EIA-861S), customer-sited sales, imputed non-respondents, and remove
+    # behind-the-meter customers that are also customers of the local utility. Adding the short form
+    # again would count ~1,700 small utilities twice (found 2026-11-22; see eia861.check_adjustments).
+    # Utility lists: real utilities only (long form without Adjustment / behind-the-meter rows, plus the
+    # short-form utilities individually). BA corrections and "<BA>-CA" keys as in groups.py.
     long_rows = eia861.load_sales(sources.eia_861(y), y)
     short_rows = eia861.load_short_form(sources.eia_861(y), y)
-    dup = {(r[eia861.C_ID], r[eia861.C_STATE]) for r in long_rows} & {(r[eia861.C_ID], r[eia861.C_STATE]) for r in short_rows}
-    if dup:
-        warn.append(f"EIA-861: {len(dup)} utility-states appear in both the long and short form (counted twice): {sorted(dup)[:5]}")
-    sf_cust = sum(r[eia861.C_CUST] for r in short_rows if isinstance(r[eia861.C_CUST], (int, float)))
-    info.append(f"EIA-861 short form: {len(short_rows)} small utilities, {sf_cust:,.0f} customer accounts included as bundled sales")
-    rows = groups.corrected_rows(long_rows + short_rows)
+    w861, i861 = eia861.check_adjustments(long_rows, short_rows)
+    warn += w861
+    info += i861
+    rows = groups.corrected_rows(long_rows)
+    util_rows = groups.corrected_rows(eia861.utility_rows(long_rows) + short_rows)
     totals, notes = eia861.iso_totals(rows)
     info += notes
-    utils = eia861.utilities(rows)
+    utils = eia861.utilities(util_rows)
 
     # ---- Generation mix by region (EIA-923) ----
     plants_split, n923 = eia923.load(sources.eia_923(y), y, split_ca=groups.SPLIT_CA)
@@ -190,7 +195,7 @@ def main(argv=None) -> int:
         warn.append(f"Boundary names not recognised: {unknown}")
 
     # ---- Regions without an ISO: groups of balancing authorities ----
-    gdata, gutils, gshapes = groups.build(rows, plants_split, gj["features"], warn, info)
+    gdata, gutils, gshapes = groups.build(rows, util_rows, plants_split, gj["features"], warn, info)
     corrections = [{"name": c["name"], "ba": c["ba"], "reason": c["reason"]} for c in groups.BA_CORRECTIONS.values()]
 
     # ---- Overlapping ISO outlines (after the California fix above, which reshapes CAISO) ----

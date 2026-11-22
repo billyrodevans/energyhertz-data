@@ -393,8 +393,10 @@ NOTES = {
 }
 
 
-def build(rows, plants, iso_features, warn, info):
-    """Per group: sums of member BAs, the per-BA rows, utilities, and outlines."""
+def build(rows, util_rows, plants, iso_features, warn, info):
+    """Per group: sums of member BAs, the per-BA rows, utilities, and outlines.
+
+    rows: all EIA-861 sales rows (totals); util_rows: real utilities only (lists and map checks)."""
     import json
 
     from . import eia861, eia923, sources
@@ -464,7 +466,7 @@ def build(rows, plants, iso_features, warn, info):
         if shares.get("other", 0) + shares.get("waste", 0) > 0.05:
             warn.append(f"{gid}: 'other' + 'waste' is {shares.get('other', 0) + shares.get('waste', 0):.1%} of the mix")
 
-    gutils = eia861.utilities(rows, GROUP_OF)
+    gutils = eia861.utilities(util_rows, GROUP_OF)
     ca = json.loads(sources.hifld_control_areas().read_text(encoding="utf-8"))
 
     def cec(kind):
@@ -472,7 +474,7 @@ def build(rows, plants, iso_features, warn, info):
 
     shapes, snotes, ca_shapes = group_shapes(ca["features"], iso_features, cec("ba"), cec("utilities") + cec("utilities_other"))
     info += snotes
-    check_ca_utilities(rows, ca_shapes, warn, info)
+    check_ca_utilities(util_rows, ca_shapes, warn, info)
     for c in BA_CORRECTIONS.values():
         info.append(f"BA correction: {c['name']} -> {c['ba']}: {c['reason']}")
     return out, gutils, shapes

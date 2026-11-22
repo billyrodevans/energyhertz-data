@@ -139,3 +139,37 @@ def test_rings_to_shape_keeps_arcgis_holes():
     g = groups.rings_to_shape({"type": "MultiPolygon", "coordinates": [[cw], [ccw], [island]]})
     assert g.contains(Point(1, 1)) and not g.contains(Point(3, 3)) and g.contains(Point(5, 5))
     assert abs(g.area - (100 - 36 + 4)) < 1e-6
+
+
+def test_pumped_storage_is_storage_not_hydro():
+    from us_iso import eia923
+    assert eia923.category("WAT", "HY") == "hydro"
+    assert eia923.category("WAT", "PS") == "storage"   # net negative: pumping losses, not renewable output
+    assert eia923.category("MWH", "BA") == "storage"
+    assert eia923.category("XYZ", "ST") is None
+
+
+def test_adjustment_and_behind_the_meter_rows_are_not_utilities():
+    # The full Sales_Ult_Cust file counts each customer once: the Adjustment row already holds the
+    # short-form utilities and nets out behind-the-meter customers. Totals use every row; lists skip both.
+    rows = [
+        row(1, "A", "CISO", 1000, 10000, 3000),                                   # wires utility
+        row(2, "A", "CISO", 50, 500, 150, owner="Behind the Meter", name="Solar Co"),
+        row(eia861.ADJUSTMENT_ID, "A", "CISO", 30 - 50, 400, 120, name="Adjustment 2025", owner=""),
+    ]
+    t, _ = eia861.iso_totals(rows)
+    assert t["CAISO"]["customers"] == 1000 + 50 + 30 - 50
+    assert t["CAISO"]["retail_mwh"] == 10900
+    short = [row(7, "A", "CISO", 30, 400, 120, name="Small Muni", owner="Municipal")]
+    names = [u["name"] for u in eia861.utilities(eia861.utility_rows(rows) + short)["CAISO"]]
+    assert names == ["U", "Small Muni"]
+    warn, _ = eia861.check_adjustments(rows, short)
+    assert warn == []
+    warn, _ = eia861.check_adjustments(rows[:2], [row(7, "A", "CISO", 30, 400_000, 120)])
+    assert warn and "Adjustment" in warn[0]
+
+
+def test_every_main_fuel_code_is_mapped():
+    from us_iso import eia923
+    for code, cat in {"SUN": "solar", "WND": "wind", "GEO": "geothermal", "WAT": "hydro", "NUC": "nuclear", "NG": "gas"}.items():
+        assert eia923.category(code, "XX") == cat
